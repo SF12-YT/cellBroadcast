@@ -84,9 +84,9 @@ class DiagnosticService : Service() {
                         }
                     } else {
                         val saved = store.saveReport(report)
-                        check(saved.crashDurableGuarantee) {
-                            "Diagnostic report did not achieve file and directory sync"
-                        }
+                        check(saved.fileSynced && saved.promoted && saved.readBackVerified &&
+                            saved.directorySync != DiagnosticLogStore.DirectorySyncStatus.FAILED
+                        ) { "Diagnostic report persistence failed" }
                         store.transition(requestId, DiagnosticLogStore.ReservationState.COMPLETED)
                     }
                     activeRequestId = null
