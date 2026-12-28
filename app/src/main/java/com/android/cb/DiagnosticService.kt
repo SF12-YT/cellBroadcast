@@ -9,6 +9,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import android.location.LocationManager
+import android.provider.Settings
 import android.telephony.CellInfo
 import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
@@ -123,9 +126,10 @@ class DiagnosticService : Service() {
     private fun collectReport(requestId: String, sequence: Long): DiagnosticReport {
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+        val locationEnabled = locationServicesEnabled()
         if (!granted) {
             return DiagnosticReport(
-                requestId, sequence, System.currentTimeMillis(), false, emptyList(),
+                requestId, sequence, System.currentTimeMillis(), false, locationEnabled, emptyList(),
                 collectionStatus = "CELL_INFO_UNAVAILABLE_PERMISSION_NOT_GRANTED"
             )
         }
@@ -157,13 +161,28 @@ class DiagnosticService : Service() {
                 info.javaClass.simpleName,
                 identity,
                 info.cellSignalStrength.dbm.takeIf { it != Int.MAX_VALUE },
-                info.isRegistered
+                info.isRegistered,
+                (SystemClock.elapsedRealtime() - info.timeStamp / 1_000_000L).takeIf {
+                    info.timeStamp > 0L && it >= 0L
+                }
             )
         }
         return DiagnosticReport(
-            requestId, sequence, System.currentTimeMillis(), true, records,
-            collectionStatus = if (records.isEmpty()) "NO_CELL_INFO_RETURNED" else "CELL_INFO_RETURNED"
+            requestId, sequence, System.currentTimeMillis(), true, locationEnabled, records,
+            collectionStatus = if (records.isEmpty()) "NO_CELL_INFO_RETURNED"
+                else "CELL_INFO_RETURNED_FROM_CACHED_TELEPHONY_SNAPSHOT"
         )
+    }
+
+    private fun locationServicesEnabled(): Boolean? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getSystemService(LocationManager::class.java).isLocationEnabled
+        } else {
+            Settings.Secure.getInt(contentResolver, Settings.Secure.LOCATION_MODE) !=
+                Settings.Secure.LOCATION_MODE_OFF
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun buildNotification(): Notification =
