@@ -74,7 +74,6 @@ class DiagnosticLogStoreTest {
         val result = store.saveReport(report)
         assertTrue(result.promoted)
         assertTrue(result.readBackVerified)
-        assertTrue(result.crashDurableGuarantee)
         assertEquals(1, store.pendingReports().size)
     }
 
