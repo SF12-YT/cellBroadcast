@@ -154,7 +154,7 @@ class DiagnosticService : Service() {
                 is android.telephony.CellInfoCdma ->
                     "CDMA:${info.cellIdentity.basestationId}:${info.cellIdentity.networkId}"
                 is android.telephony.CellInfoNr ->
-                    "NR:${info.cellIdentity.nci}:${info.cellIdentity.tac}"
+                    "NR:${info.cellIdentity}"
                 else -> null
             }
             CellRecord(
