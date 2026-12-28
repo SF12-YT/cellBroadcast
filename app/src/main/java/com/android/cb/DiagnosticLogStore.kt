@@ -66,11 +66,11 @@ class DiagnosticLogStore(context: Context) {
             allocationQuarantined = true
             throw failure
         }
-        if (!result.crashDurableGuarantee) {
+        if (!result.fileSynced || !result.promoted || !result.readBackVerified ||
+            result.directorySync == DirectorySyncStatus.FAILED
+        ) {
             allocationQuarantined = true
-            throw IllegalStateException(
-                "Reservation persistence did not achieve file and directory sync"
-            )
+            throw IllegalStateException("Reservation persistence failed")
         }
         reservation
     }
@@ -84,9 +84,9 @@ class DiagnosticLogStore(context: Context) {
         }
         val updated = current.copy(state = target)
         val result = persistReservation(updated)
-        check(result.crashDurableGuarantee) {
-            "Reservation transition did not achieve file and directory sync"
-        }
+        check(result.fileSynced && result.promoted && result.readBackVerified &&
+            result.directorySync != DirectorySyncStatus.FAILED
+        ) { "Reservation transition persistence failed" }
         updated
     }
 
@@ -126,7 +126,9 @@ class DiagnosticLogStore(context: Context) {
                 floor = maxOf(floor, sequence)
                 if (state == ReservationState.RESERVED) {
                     val result = persistReservation(Reservation(id, sequence, ReservationState.ABANDONED))
-                    if (result.crashDurableGuarantee) recovered++
+                    if (result.fileSynced && result.promoted && result.readBackVerified &&
+                        result.directorySync != DirectorySyncStatus.FAILED
+                    ) recovered++
                     else {
                         degraded = true
                         details += "Could not persist ABANDONED state for $id"
