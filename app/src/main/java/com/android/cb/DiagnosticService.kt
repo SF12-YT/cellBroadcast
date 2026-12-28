@@ -38,6 +38,10 @@ class DiagnosticService : Service() {
     @Volatile private var activeFuture: Future<*>? = null
     private var activeRequestId: String? = null
 
+    // Observation-only seams for deterministic lifecycle tests. Production leaves these null.
+    @Volatile internal var onWorkerTaskSubmittedForTest: ((Future<*>) -> Unit)? = null
+    @Volatile internal var beforeCompletionTransitionHookForTest: (() -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         store = DiagnosticLogStore(applicationContext)
@@ -60,7 +64,7 @@ class DiagnosticService : Service() {
         }
 
         startForeground(NOTIFICATION_ID, buildNotification())
-        activeFuture = worker.submit {
+        val submitted = worker.submit {
             try {
                 val reservation = synchronized(lifecycleLock) {
                     if (shuttingDown.get()) null
@@ -68,10 +72,13 @@ class DiagnosticService : Service() {
                 } ?: return@submit
 
                 val report = collectReport(requestId, reservation.sequence)
+                beforeCompletionTransitionHookForTest?.invoke()
 
                 synchronized(lifecycleLock) {
                     if (shuttingDown.get()) {
-                        store.transition(requestId, DiagnosticLogStore.ReservationState.ABANDONED)
+                        if (activeRequestId == requestId) {
+                            store.transition(requestId, DiagnosticLogStore.ReservationState.ABANDONED)
+                        }
                     } else {
                         val saved = store.saveReport(report)
                         check(saved.promoted && saved.readBackVerified) {
@@ -102,6 +109,13 @@ class DiagnosticService : Service() {
             } finally {
                 stopSelfResult(startId)
             }
+        }
+        activeFuture = submitted
+        try {
+            // This callback is synchronous on the submitting thread and observes the exact Future.
+            onWorkerTaskSubmittedForTest?.invoke(submitted)
+        } catch (_: Throwable) {
+            // A test observer must never alter production task submission.
         }
         return START_NOT_STICKY
     }
