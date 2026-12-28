@@ -24,7 +24,12 @@ class DiagnosticServiceLifecycleTest {
         val releaseWorker = CountDownLatch(1)
         val submittedFuture = AtomicReference<Future<*>?>()
 
-        val controller = Robolectric.buildService(DiagnosticService::class.java).create()
+        val intent = Intent(context, DiagnosticService::class.java)
+            .setAction(DiagnosticService.ACTION_COLLECT)
+            .putExtra(DiagnosticService.EXTRA_REQUEST_ID, "destroy-race")
+        val controller = Robolectric.buildService(DiagnosticService::class.java)
+            .withIntent(intent)
+            .create()
         val service = controller.get()
         service.beforeCompletionTransitionHookForTest = {
             enteredCompletionGate.countDown()
@@ -33,10 +38,7 @@ class DiagnosticServiceLifecycleTest {
         service.onWorkerTaskSubmittedForTest = { future -> submittedFuture.set(future) }
 
         try {
-            val intent = Intent(context, DiagnosticService::class.java)
-                .setAction(DiagnosticService.ACTION_COLLECT)
-                .putExtra(DiagnosticService.EXTRA_REQUEST_ID, "destroy-race")
-            controller.startCommand(intent, 0, 1)
+            controller.startCommand(0, 1)
 
             assertTrue("Worker did not reach completion gate", enteredCompletionGate.await(5, TimeUnit.SECONDS))
             assertTrue("Exact submitted Future was not observed", submittedFuture.get() != null)
