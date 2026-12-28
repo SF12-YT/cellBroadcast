@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.SyncFailedException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -203,6 +204,10 @@ class DiagnosticLogStore(context: Context) {
         java.io.RandomAccessFile(directory, "r").use { it.fd.sync() }
         DirectorySyncStatus.SYNCED
     } catch (_: UnsupportedOperationException) {
+        DirectorySyncStatus.UNSUPPORTED
+    } catch (_: SyncFailedException) {
+        // Some filesystems and host test environments cannot fsync a directory descriptor.
+        // File contents are still fsynced and read-back verified; do not claim crash durability.
         DirectorySyncStatus.UNSUPPORTED
     } catch (_: Exception) {
         DirectorySyncStatus.FAILED
