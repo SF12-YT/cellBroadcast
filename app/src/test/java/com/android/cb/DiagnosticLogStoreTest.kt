@@ -63,7 +63,7 @@ class DiagnosticLogStoreTest {
     fun reportIsPersistedInPendingQueue() {
         val store = DiagnosticLogStore(context)
         val report = DiagnosticReport(
-            "report-1", 1L, 1000L, false, emptyList(),
+            "report-1", 1L, 1000L, false, null, emptyList(),
             collectionStatus = "CELL_INFO_UNAVAILABLE_PERMISSION_NOT_GRANTED"
         )
         assertTrue(store.saveReport(report).promoted)
