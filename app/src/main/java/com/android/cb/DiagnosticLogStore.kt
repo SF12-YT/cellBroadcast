@@ -5,15 +5,18 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
  * Persistent receiver-side reservation and report store.
  *
- * Sequence numbers are consumed before reservation persistence. An incomplete reservation
- * write quarantines further allocation in this process instead of risking sequence reuse.
- * File fsync, promotion, read-back, and directory fsync are reported independently.
+ * Sequence numbers are consumed before reservation persistence. Any incomplete write,
+ * including a thrown Error, quarantines further allocation in this process. File fsync,
+ * atomic promotion, read-back, and directory fsync are reported independently.
  */
 class DiagnosticLogStore(context: Context) {
     enum class ReservationState { RESERVED, COMPLETED, FAILED, ABANDONED }
@@ -36,9 +39,18 @@ class DiagnosticLogStore(context: Context) {
     fun reserve(requestId: String): Reservation = lock.withLock {
         require(requestId.isNotBlank()) { "requestId must not be blank" }
         check(!allocationQuarantined) { "Sequence allocation quarantined after recovery/persistence failure" }
+        val target = reservationFile(requestId)
+        check(!target.exists()) { "Request ID already has a reservation" }
         check(nextSequence < Long.MAX_VALUE) { "Sequence exhausted" }
+
+        // Consume the number before any persistence operation; never roll it back.
         val reservation = Reservation(requestId, nextSequence++, ReservationState.RESERVED)
-        val result = persistReservation(reservation)
+        val result = try {
+            persistReservation(reservation)
+        } catch (failure: Throwable) {
+            allocationQuarantined = true
+            throw failure
+        }
         if (!result.promoted || !result.readBackVerified) {
             allocationQuarantined = true
             throw IllegalStateException("Reservation persistence was incomplete")
@@ -60,7 +72,7 @@ class DiagnosticLogStore(context: Context) {
     }
 
     fun saveReport(report: DiagnosticReport): PersistenceResult = lock.withLock {
-        persistText(File(directory, "${safeName(report.requestId)}.report.json"), report.toJson())
+        persistText(File(directory, "${stableFileKey(report.requestId)}.report.json"), report.toJson())
     }
 
     fun pendingReports(): List<File> = lock.withLock {
@@ -74,7 +86,7 @@ class DiagnosticLogStore(context: Context) {
             put("sequence", value.sequence)
             put("state", value.state.name)
         }.toString()
-        return persistText(File(directory, "${safeName(value.requestId)}.reservation.json"), json)
+        return persistText(reservationFile(value.requestId), json)
     }
 
     private fun persistText(target: File, content: String): PersistenceResult {
@@ -89,12 +101,16 @@ class DiagnosticLogStore(context: Context) {
                 stream.fd.sync()
                 fileSynced = true
             }
-            if (target.exists() && !target.delete()) throw IllegalStateException("Could not replace record")
-            if (!temp.renameTo(target)) throw IllegalStateException("Could not promote staged record")
+            // Never delete the old record before promotion: replacement must be atomic.
+            Files.move(
+                temp.toPath(), target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
             promoted = true
             verified = target.readText(StandardCharsets.UTF_8) == content
         } catch (_: Exception) {
-            // The structured result reports the failed persistence stage.
+            // A failed atomic move is not silently downgraded to a non-atomic replacement.
         }
         val dirSync = syncDirectory()
         return PersistenceResult(
@@ -112,29 +128,37 @@ class DiagnosticLogStore(context: Context) {
         DirectorySyncStatus.FAILED
     }
 
-    private fun readReservation(requestId: String): Reservation? = try {
-        val file = File(directory, "${safeName(requestId)}.reservation.json")
-        if (!file.isFile) return null
-        val json = JSONObject(file.readText(StandardCharsets.UTF_8))
-        Reservation(
-            json.getString("requestId"),
-            json.getLong("sequence"),
-            ReservationState.valueOf(json.getString("state"))
-        )
-    } catch (_: Exception) {
-        null
+    private fun readReservation(requestId: String): Reservation? {
+        return try {
+            val file = reservationFile(requestId)
+            if (!file.isFile) return null
+            val json = JSONObject(file.readText(StandardCharsets.UTF_8))
+            val reservation = Reservation(
+                json.getString("requestId"),
+                json.getLong("sequence"),
+                ReservationState.valueOf(json.getString("state"))
+            )
+            if (reservation.requestId != requestId || reservation.sequence <= 0L) null else reservation
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun readSequenceFloor(): Long {
         var floor = 0L
         val files = directory.listFiles()
-        if (files == null && directory.exists()) {
-            allocationQuarantined = true
+        if (files == null) {
+            if (directory.exists()) allocationQuarantined = true
             return floor
         }
-        files?.filter { it.name.endsWith(".reservation.json") }?.forEach { file ->
+        files.filter { it.name.endsWith(".reservation.json") }.forEach { file ->
             try {
-                floor = maxOf(floor, JSONObject(file.readText(StandardCharsets.UTF_8)).getLong("sequence"))
+                val json = JSONObject(file.readText(StandardCharsets.UTF_8))
+                val sequence = json.getLong("sequence")
+                val requestId = json.getString("requestId")
+                ReservationState.valueOf(json.getString("state"))
+                require(sequence > 0L && requestId.isNotBlank())
+                floor = maxOf(floor, sequence)
             } catch (_: Exception) {
                 allocationQuarantined = true
             }
@@ -142,7 +166,11 @@ class DiagnosticLogStore(context: Context) {
         return floor
     }
 
-    private fun safeName(value: String): String =
-        value.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }
-            .joinToString("").take(100).ifBlank { "request" }
+    private fun reservationFile(requestId: String): File =
+        File(directory, "${stableFileKey(requestId)}.reservation.json")
+
+    private fun stableFileKey(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 }
