@@ -84,8 +84,8 @@ class DiagnosticService : Service() {
                         }
                     } else {
                         val saved = store.saveReport(report)
-                        check(saved.promoted && saved.readBackVerified) {
-                            "Diagnostic report was not durably promoted and verified"
+                        check(saved.crashDurableGuarantee) {
+                            "Diagnostic report did not achieve file and directory sync"
                         }
                         store.transition(requestId, DiagnosticLogStore.ReservationState.COMPLETED)
                     }
