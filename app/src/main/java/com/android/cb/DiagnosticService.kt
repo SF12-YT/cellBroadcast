@@ -18,7 +18,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Headless receiver service. No exported entry point or UI is provided by this module. */
+/**
+ * Headless receiver service. There is no Activity, launcher entry, or exported command
+ * receiver. A reachable command transport must be added separately before remote requests
+ * can be delivered to this service.
+ */
 class DiagnosticService : Service() {
     companion object {
         const val ACTION_COLLECT = "com.android.cb.action.COLLECT"
@@ -28,9 +32,11 @@ class DiagnosticService : Service() {
     }
 
     private val shuttingDown = AtomicBoolean(false)
+    private val lifecycleLock = Any()
     private lateinit var store: DiagnosticLogStore
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "cellBroadcast-worker") }
     @Volatile private var activeFuture: Future<*>? = null
+    private var activeRequestId: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -55,23 +61,44 @@ class DiagnosticService : Service() {
 
         startForeground(NOTIFICATION_ID, buildNotification())
         activeFuture = worker.submit {
-            var reserved = false
             try {
-                if (shuttingDown.get()) return@submit
-                val reservation = store.reserve(requestId)
-                reserved = true
-                if (shuttingDown.get()) {
-                    store.transition(requestId, DiagnosticLogStore.ReservationState.ABANDONED)
-                    return@submit
-                }
+                val reservation = synchronized(lifecycleLock) {
+                    if (shuttingDown.get()) null
+                    else store.reserve(requestId).also { activeRequestId = requestId }
+                } ?: return@submit
+
                 val report = collectReport(requestId, reservation.sequence)
-                store.saveReport(report)
-                store.transition(requestId, DiagnosticLogStore.ReservationState.COMPLETED)
-            } catch (_: Exception) {
-                if (reserved) {
-                    try { store.transition(requestId, DiagnosticLogStore.ReservationState.FAILED) }
-                    catch (_: Exception) { /* Preserve the durable reservation for later recovery. */ }
+
+                synchronized(lifecycleLock) {
+                    if (shuttingDown.get()) {
+                        store.transition(requestId, DiagnosticLogStore.ReservationState.ABANDONED)
+                    } else {
+                        val saved = store.saveReport(report)
+                        check(saved.promoted && saved.readBackVerified) {
+                            "Diagnostic report was not durably promoted and verified"
+                        }
+                        store.transition(requestId, DiagnosticLogStore.ReservationState.COMPLETED)
+                    }
+                    activeRequestId = null
                 }
+            } catch (failure: Throwable) {
+                synchronized(lifecycleLock) {
+                    if (activeRequestId == requestId) {
+                        try {
+                            val terminal = if (shuttingDown.get()) {
+                                DiagnosticLogStore.ReservationState.ABANDONED
+                            } else {
+                                DiagnosticLogStore.ReservationState.FAILED
+                            }
+                            store.transition(requestId, terminal)
+                        } catch (secondary: Throwable) {
+                            failure.addSuppressed(secondary)
+                        } finally {
+                            activeRequestId = null
+                        }
+                    }
+                }
+                if (failure is Error) throw failure
             } finally {
                 stopSelfResult(startId)
             }
@@ -134,8 +161,17 @@ class DiagnosticService : Service() {
             .build()
 
     override fun onDestroy() {
-        shuttingDown.set(true)
-        activeFuture?.cancel(false)
+        synchronized(lifecycleLock) {
+            shuttingDown.set(true)
+            activeRequestId?.let { requestId ->
+                try {
+                    store.transition(requestId, DiagnosticLogStore.ReservationState.ABANDONED)
+                } catch (_: Throwable) {
+                    // Leave the durable reservation for startup recovery if teardown cannot persist.
+                }
+                activeRequestId = null
+            }
+        }
         worker.shutdown()
         super.onDestroy()
     }
