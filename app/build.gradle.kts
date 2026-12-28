@@ -23,7 +23,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric downloads its Android framework jar at test runtime.
+            // Use Maven Central's canonical hostname rather than repo1.maven.org.
+            it.systemProperty("robolectric.dependency.repo.id", "mavenCentral")
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
