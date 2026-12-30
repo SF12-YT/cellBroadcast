@@ -53,6 +53,7 @@ class DiagnosticService : Service() {
                 NotificationChannel(CHANNEL_ID, "Cellular diagnostics", NotificationManager.IMPORTANCE_LOW)
             )
         }
+        RemoteSyncScheduler.schedule(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,6 +92,7 @@ class DiagnosticService : Service() {
                     }
                     activeRequestId = null
                 }
+                if (!shuttingDown.get()) RemoteSyncScheduler.enqueueNow(applicationContext)
             } catch (failure: Throwable) {
                 synchronized(lifecycleLock) {
                     if (activeRequestId == requestId) {
