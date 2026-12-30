@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileNotFoundException
 import java.io.SyncFailedException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -207,7 +208,9 @@ class DiagnosticLogStore(context: Context) {
         DirectorySyncStatus.UNSUPPORTED
     } catch (_: SyncFailedException) {
         // Some filesystems and host test environments cannot fsync a directory descriptor.
-        // File contents are still fsynced and read-back verified; do not claim crash durability.
+        DirectorySyncStatus.UNSUPPORTED
+    } catch (_: FileNotFoundException) {
+        // Java host runtimes may not expose directory descriptors through RandomAccessFile.
         DirectorySyncStatus.UNSUPPORTED
     } catch (_: Exception) {
         DirectorySyncStatus.FAILED
