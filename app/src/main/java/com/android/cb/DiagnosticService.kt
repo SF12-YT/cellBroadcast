@@ -23,8 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Headless receiver service. There is no Activity, launcher entry, or exported command
- * receiver. A reachable command transport must be added separately before remote requests
- * can be delivered to this service.
+ * receiver. RemoteSyncWorker is the only component that polls the configured HTTPS host
+ * and forwards accepted commands into this service.
  */
 class DiagnosticService : Service() {
     companion object {
