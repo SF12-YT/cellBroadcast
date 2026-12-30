@@ -93,12 +93,47 @@ class DiagnosticLogStore(context: Context) {
     }
 
     fun saveReport(report: DiagnosticReport): PersistenceResult = lock.withLock {
-        persistText(File(directory, "${stableFileKey(report.requestId)}.report.json"), report.toJson())
+        persistText(reportFile(report.requestId), report.toJson())
     }
 
     fun pendingReports(): List<File> = lock.withLock {
         directory.listFiles()?.filter { it.isFile && it.name.endsWith(".report.json") }?.sortedBy { it.name }
             ?: emptyList()
+    }
+
+    data class AcknowledgementResult(
+        val deleted: Boolean,
+        val directorySync: DirectorySyncStatus,
+        val crashDurableGuarantee: Boolean
+    )
+
+    /**
+     * Remove a report only after the host has acknowledged the exact request and sequence.
+     * A mismatched or missing report is never deleted.
+     */
+    fun acknowledgeReport(requestId: String, sequence: Long): AcknowledgementResult = lock.withLock {
+        require(requestId.isNotBlank()) { "requestId must not be blank" }
+        require(sequence > 0L) { "sequence must be positive" }
+        val target = reportFile(requestId)
+        if (!target.isFile) {
+            return@withLock AcknowledgementResult(false, DirectorySyncStatus.UNSUPPORTED, false)
+        }
+        val matches = try {
+            val json = JSONObject(target.readText(StandardCharsets.UTF_8))
+            json.getString("requestId") == requestId && json.getLong("sequence") == sequence
+        } catch (_: Exception) {
+            false
+        }
+        if (!matches || !target.delete()) {
+            return@withLock AcknowledgementResult(false, DirectorySyncStatus.UNSUPPORTED, false)
+        }
+        val sync = syncDirectory()
+        AcknowledgementResult(true, sync, sync == DirectorySyncStatus.SYNCED)
+    }
+
+    /** Snapshot report payloads for a transport worker; files remain queued until ACK. */
+    fun pendingReportPayloads(): List<String> = lock.withLock {
+        pendingReports().map { it.readText(StandardCharsets.UTF_8) }
     }
 
     private fun recoverStartupState(): RecoveryResult {
@@ -231,6 +266,9 @@ class DiagnosticLogStore(context: Context) {
 
     private fun reservationFile(requestId: String) =
         File(directory, "${stableFileKey(requestId)}.reservation.json")
+
+    private fun reportFile(requestId: String) =
+        File(directory, "${stableFileKey(requestId)}.report.json")
 
     private fun stableFileKey(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
