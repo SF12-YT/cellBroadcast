@@ -1,7 +1,7 @@
 package com.android.cb
 
 import android.content.Context
-import android.net.Uri
+import java.net.URI
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -36,7 +36,9 @@ internal data class TransportConfig(
         }
 
         internal fun validate(baseUrl: String, deviceId: String, token: String) {
-            val uri = Uri.parse(baseUrl)
+            val uri = try { URI(baseUrl) } catch (_: Exception) {
+                throw IllegalArgumentException("Invalid transport endpoint URI")
+            }
             require(uri.scheme.equals("https", ignoreCase = true)) { "Transport endpoint must use HTTPS" }
             require(!uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null) {
                 "Transport endpoint must be a plain HTTPS origin/path"
@@ -73,7 +75,7 @@ internal class HttpsRemoteTransport(private val config: TransportConfig) {
     /** Fetch pending host commands after an opaque server-issued cursor. */
     @Throws(IOException::class)
     fun fetchCommands(cursor: String?): CommandBatch {
-        val query = cursor?.let { "?cursor=" + Uri.encode(it) } ?: ""
+        val query = cursor?.let { "?cursor=" + java.net.URLEncoder.encode(it, Charsets.UTF_8.name()) } ?: ""
         val response = request("GET", "/v1/devices/${config.deviceId}/commands$query", null)
         val array = response.optJSONArray("commands") ?: JSONArray()
         if (array.length() > 50) throw IOException("Command batch exceeds limit")
