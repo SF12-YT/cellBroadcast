@@ -1,6 +1,7 @@
 package com.android.cb
 
 import org.junit.Test
+import org.junit.Assert.assertTrue
 
 class TransportConfigTest {
     @Test
@@ -9,7 +10,7 @@ class TransportConfigTest {
             TransportConfig.validate("http://example.test", "device-1", "1234567890123456")
             throw AssertionError("HTTP must be rejected")
         } catch (expected: IllegalArgumentException) {
-            assert(expected.message!!.contains("HTTPS"))
+            assertTrue(expected.message!!.contains("HTTPS"))
         }
     }
 
@@ -19,7 +20,7 @@ class TransportConfigTest {
             TransportConfig.validate("https://example.test", "../other-device", "1234567890123456")
             throw AssertionError("Path-like device IDs must be rejected")
         } catch (expected: IllegalArgumentException) {
-            assert(expected.message!!.contains("device ID"))
+            assertTrue(expected.message!!.contains("device ID"))
         }
     }
 
