@@ -72,6 +72,7 @@ internal object RemoteSyncScheduler {
     private const val UNIQUE_NOW = "cellbroadcast-remote-sync-now"
 
     fun schedule(context: Context) {
+        if (runCatching { TransportConfig.read(context) }.getOrNull() == null) return
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -84,6 +85,7 @@ internal object RemoteSyncScheduler {
     }
 
     fun enqueueNow(context: Context) {
+        if (runCatching { TransportConfig.read(context) }.getOrNull() == null) return
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
