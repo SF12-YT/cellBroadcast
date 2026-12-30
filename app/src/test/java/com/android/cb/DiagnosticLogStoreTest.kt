@@ -78,6 +78,44 @@ class DiagnosticLogStoreTest {
     }
 
     @Test
+    fun reportRemainsQueuedUntilExactHostAcknowledgement() {
+        val store = DiagnosticLogStore(context)
+        val report = DiagnosticReport(
+            "ack-me", 7L, 2000L, false, null, emptyList(),
+            collectionStatus = "CELL_INFO_UNAVAILABLE_PERMISSION_NOT_GRANTED"
+        )
+        store.saveReport(report)
+
+        assertEquals(1, store.pendingReports().size)
+        assertEquals(1, store.pendingReportPayloads().size)
+
+        val mismatch = store.acknowledgeReport("ack-me", 8L)
+        assertFalse(mismatch.deleted)
+        assertEquals(1, store.pendingReports().size)
+
+        val acknowledged = store.acknowledgeReport("ack-me", 7L)
+        assertTrue(acknowledged.deleted)
+        assertTrue(store.pendingReports().isEmpty())
+
+        val duplicateAck = store.acknowledgeReport("ack-me", 7L)
+        assertFalse(duplicateAck.deleted)
+    }
+
+    @Test
+    fun acknowledgementCannotDeleteAnotherRequestsReport() {
+        val store = DiagnosticLogStore(context)
+        store.saveReport(
+            DiagnosticReport(
+                "owner", 3L, 3000L, false, null, emptyList(),
+                collectionStatus = "NO_CELL_INFO_RETURNED"
+            )
+        )
+
+        assertFalse(store.acknowledgeReport("different-request", 3L).deleted)
+        assertEquals(1, store.pendingReports().size)
+    }
+
+    @Test
     fun reservedRequestIsAbandonedDuringStartupRecovery() {
         DiagnosticLogStore(context).reserve("interrupted")
         val recovered = DiagnosticLogStore(context)
