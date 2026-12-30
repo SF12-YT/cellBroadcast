@@ -23,3 +23,10 @@ jobs:
         run: gradle testZeroPermDebugUnitTest testAdbFineLocDebugUnitTest
       - name: Assemble both debug variants
         run: gradle assembleZeroPermDebug assembleAdbFineLocDebug
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: cellBroadcast-debug-apks
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
